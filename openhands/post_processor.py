@@ -371,15 +371,35 @@ def run_test_commands(image_tag: str, container_name: str, test_commands: List[s
         command_results = []
         last_exit_code = 0
 
-       
+        # Guardrail: wrap pytest commands with a hard wall-clock timeout via the
+        # GNU `timeout` shell builtin inside the container. If the agent's code
+        # contains an infinite loop, pytest will be SIGKILL'd after 30 min and
+        # the rest of the sweep keeps moving. SIGTERM first, then SIGKILL after
+        # 30s grace. Non-pytest commands (pip install, echo, etc.) are left alone.
+        PYTEST_WALL_CLOCK_SECONDS = 1800
+
+        def _wrap_with_timeout(cmd: str) -> str:
+            stripped = cmd.strip()
+            if "pytest" not in stripped.lower():
+                return cmd
+            if stripped.startswith("timeout "):
+                return cmd
+            return f"timeout --signal=SIGTERM --kill-after=30 {PYTEST_WALL_CLOCK_SECONDS} {cmd}"
+
         for i, command in enumerate(test_commands):
-            logger.info(f"Executing command {i + 1}/{len(test_commands)}: {command}")
+            wrapped = _wrap_with_timeout(command)
+            if wrapped != command:
+                logger.info(
+                    f"Executing command {i + 1}/{len(test_commands)} (wall-clock {PYTEST_WALL_CLOCK_SECONDS}s): {wrapped}"
+                )
+            else:
+                logger.info(f"Executing command {i + 1}/{len(test_commands)}: {wrapped}")
 
             try:
                 exit_code, output = execute_command_in_container(
                     host_info=host_info,
                     container_id=container_name,
-                    command=command,
+                    command=wrapped,
                     workdir="/workspace"
                 )
 
