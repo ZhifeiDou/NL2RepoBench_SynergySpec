@@ -1,0 +1,23 @@
+{
+  "task_uuid": "more-itertools_baseline",
+  "workspace_path": "workspaces/more-itertools_baseline/workspace",
+  "config_path": "",
+  "container_id": "",
+  "container_name": "",
+  "exit_code": -1,
+  "module_name": "sonnet",
+  "pro_name": "more-itertools",
+  "port": 0,
+  "logs_length": 0,
+  "status": "error",
+  "post_process_result": {
+    "status": "skipped",
+    "reason": "test data not found for pro_name=more-itertools"
+  },
+  "test_score": 0,
+  "score": 0,
+  "runner": "claude_code",
+  "arm": "baseline",
+  "error": "test data not found for pro_name=more-itertools",
+  "saved_at": "2026-05-11 05:10:07"
+}

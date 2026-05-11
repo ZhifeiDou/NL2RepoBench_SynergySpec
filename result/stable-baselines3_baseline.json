@@ -1,0 +1,27 @@
+{
+  "task_uuid": "stable-baselines3_baseline",
+  "workspace_path": "workspaces/stable-baselines3_baseline/workspace",
+  "config_path": "",
+  "container_id": "",
+  "container_name": "",
+  "exit_code": 1,
+  "module_name": "sonnet",
+  "pro_name": "stable-baselines3",
+  "port": 0,
+  "logs_length": 0,
+  "status": "failed",
+  "post_process_result": {
+    "status": "error",
+    "task_uuid": "stable-baselines3_baseline",
+    "error": "Failed to build image: The command executed was `/usr/bin/docker buildx build --file workspaces/stable-baselines3_baseline/Dockerfile --tag python-test-stable-baselines3_baseline --iidfile /tmp/tmpu13vv3xd/id_file.txt workspaces/stable-baselines3_baseline`.\nIt returned with code 1\nThe content of stdout is ''\nThe content of stderr can be found above the stacktrace (it wasn't captured).",
+    "log_path": "workspaces/stable-baselines3_baseline/log.log"
+  },
+  "test_score": 0,
+  "score": 0,
+  "runner": "claude_code",
+  "arm": "baseline",
+  "error": "claude CLI exited with code 1",
+  "claude_stdout_log": "workspaces/stable-baselines3_baseline/claude_stdout.log",
+  "claude_stderr_log": "workspaces/stable-baselines3_baseline/claude_stderr.log",
+  "saved_at": "2026-05-11 09:29:03"
+}

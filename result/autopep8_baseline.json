@@ -1,0 +1,62 @@
+{
+  "task_uuid": "autopep8_baseline",
+  "workspace_path": "workspaces/autopep8_baseline/workspace",
+  "config_path": "",
+  "container_id": "",
+  "container_name": "",
+  "exit_code": 0,
+  "module_name": "sonnet",
+  "pro_name": "autopep8",
+  "port": 0,
+  "logs_length": 0,
+  "status": "completed",
+  "post_process_result": {
+    "status": "success",
+    "task_uuid": "autopep8_baseline",
+    "zip_path": "workspaces/autopep8_baseline/workspace.zip",
+    "log_path": "workspaces/autopep8_baseline/log.log",
+    "image_info": {
+      "full_tag": "autopep8:1.0"
+    },
+    "test_image_tag": "python-test-autopep8_baseline",
+    "test_image_id": "sha256:23f01a9fda8ea3b7489a0fc02628c492e6e370d5b0d1eb7eadac4dac8a8dd0e1",
+    "test_results": {
+      "command_results": [
+        {
+          "command": "pip install -e .",
+          "exit_code": 0,
+          "output": "Obtaining file:///workspace\n  Installing build dependencies: started\n  Installing build dependencies: finished with status 'done'\n  Checking if build backend supports build_editable: started\n  Checking if build backend supports build_editable: finished with status 'done'\n  Getting requirements to build editable: started\n  Getting requirements to build editable: finished with status 'done'\n  Preparing editable metadata (pyproject.toml): started\n  Preparing editable metadata (pyproject.toml): finished with status 'done'\nRequirement already satisfied: tomli in /usr/local/lib/python3.10/site-packages (from autopep8==2.3.2) (2.2.1)\nRequirement already satisfied: pycodestyle>=2.12.0 in /usr/local/lib/python3.10/site-packages (from autopep8==2.3.2) (2.14.0)\nBuilding wheels for collected packages: autopep8\n  Building editable for autopep8 (pyproject.toml): started\n  Building editable for autopep8 (pyproject.toml): finished with status 'done'\n  Created wheel for autopep8: filename=autopep8-2.3.2-0.editable-py3-none-any.whl size=5126 sha256=55964673ccfd817dbf4ae6747fa6fd57f25f0136a942906c321bc96b8795901c\n  Stored in directory: /tmp/pip-ephem-wheel-cache-ka_7c256/wheels/80/75/f6/d63789e3414f7f88206102fa596a8ddafc889f48984e8712b3\nSuccessfully built autopep8\nInstalling collected packages: autopep8\n  Attempting uninstall: autopep8\n    Found existing installation: autopep8 2.3.2\n    Can't uninstall 'autopep8'. No files were found to uninstall.\nSuccessfully installed autopep8-2.3.2"
+        },
+        {
+          "command": "pytest --continue-on-collection-errors test",
+          "exit_code": 1,
+          "output": "The command executed was `/usr/bin/docker exec --workdir /workspace python-test-autopep8_baseline pytest --continue-on-collection-errors test`.\nIt returned with code 1\nThe content of stdout is '============================= test session starts ==============================\nplatform linux -- Python 3.10.11, pytest-8.4.1, pluggy-1.6.0\nrootdir: /workspace\nconfigfile: pyproject.toml\ncollected 567 items\n\ntest/test_autopep8.py .................................................. [  8%]\n............................F........................................... [ 21%]\n........................................................................ [ 34%]\n........................................................................ [ 46%]\n........................................................................ [ 59%]\n........................................................................ [ 72%]\n........................................................................ [ 85%]\n.........s..........................s............s...................... [ 97%]\n.............                                                            [100%]\n\n=================================== FAILURES ===================================\n____________________ SystemTestsE1.test_e101_skip_innocuous ____________________\n\nself = <test.test_autopep8.SystemTestsE1 testMethod=test_e101_skip_innocuous>\n\n        def test_e101_skip_innocuous(self):\n            # pep8 will complain about this even if the tab indentation found\n            # elsewhere is in a multiline string. If we don't filter the innocuous\n            # report properly, the below command will take a long time.\n            p = Popen(list(AUTOPEP8_CMD_TUPLE) +\n                          ['-vvv', '--select=E101', '--diff',\n                           '--global-config={}'.format(os.devnull),\n                           os.path.join(ROOT_DIR, 'test', 'e101_example.py')],\n                          stdout=PIPE, stderr=PIPE)\n            output = p.communicate()[0].decode('utf-8').replace('\\r\\n', '\\n')\n            setup_cfg_file = os.path.join(ROOT_DIR, \"setup.cfg\")\n            tox_ini_file = os.path.join(ROOT_DIR, \"tox.ini\")\n            expected = '''\\\n    read config path: {devnull}\n    read config path: {setup}\n    read config path: {tox}\n    '''.format(devnull=os.devnull,\n            setup=setup_cfg_file,\n            tox=tox_ini_file)\n>           self.assertEqual(expected, output)\nE           AssertionError: 'read[20 chars]ull\\nread config path: /workspace/setup.cfg\\nr[33 chars]ni\\n' != 'read[20 chars]ull\\n'\nE             read config path: /dev/null\nE           - read config path: /workspace/setup.cfg\nE           - read config path: /workspace/tox.ini\n\ntest/test_autopep8.py:1012: AssertionError\n=============================== warnings summary ===============================\ntest/test_autopep8.py: 76 warnings\n  /workspace/autopep8.py:4032: DeprecationWarning: `experimental` option is deprecated and will be removed in a future version.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nFAILED test/test_autopep8.py::SystemTestsE1::test_e101_skip_innocuous - Asser...\n============ 1 failed, 563 passed, 3 skipped, 76 warnings in 8.16s =============\n'\nThe content of stderr is ''\n"
+        }
+      ],
+      "last_exit_code": 1,
+      "pytest_results": {
+        "passed": 563,
+        "failed": 1,
+        "errors": 0,
+        "total": 564,
+        "success_rate": 0.99822695035461
+      },
+      "container_id": "511794aad7377b18191f8b6fa4a08a8242fd6cf80486e5b6e4a2d8076ee1bef2"
+    },
+    "pytest_results": {
+      "passed": 563,
+      "failed": 1,
+      "errors": 0,
+      "total": 564,
+      "success_rate": 0.99822695035461
+    }
+  },
+  "test_score": 563,
+  "score": 563,
+  "runner": "claude_code",
+  "arm": "baseline",
+  "error": "",
+  "claude_stdout_log": "workspaces/autopep8_baseline/claude_stdout.log",
+  "claude_stderr_log": "workspaces/autopep8_baseline/claude_stderr.log",
+  "saved_at": "2026-05-10 23:01:35"
+}

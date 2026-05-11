@@ -1,0 +1,62 @@
+{
+  "task_uuid": "pyjwt_baseline",
+  "workspace_path": "workspaces/pyjwt_baseline/workspace",
+  "config_path": "",
+  "container_id": "",
+  "container_name": "",
+  "exit_code": 0,
+  "module_name": "sonnet",
+  "pro_name": "pyjwt",
+  "port": 0,
+  "logs_length": 0,
+  "status": "completed",
+  "post_process_result": {
+    "status": "success",
+    "task_uuid": "pyjwt_baseline",
+    "zip_path": "workspaces/pyjwt_baseline/workspace.zip",
+    "log_path": "workspaces/pyjwt_baseline/log.log",
+    "image_info": {
+      "full_tag": "pyjwt:1.0"
+    },
+    "test_image_tag": "python-test-pyjwt_baseline",
+    "test_image_id": "sha256:1d2d96d60a1aed3a86f053f34bf113ed3fdb6dbeb0863f6fe434023209cb5097",
+    "test_results": {
+      "command_results": [
+        {
+          "command": "pip install -e .",
+          "exit_code": 0,
+          "output": "Obtaining file:///workspace\n  Installing build dependencies: started\n  Installing build dependencies: finished with status 'done'\n  Checking if build backend supports build_editable: started\n  Checking if build backend supports build_editable: finished with status 'done'\n  Getting requirements to build editable: started\n  Getting requirements to build editable: finished with status 'done'\n  Preparing editable metadata (pyproject.toml): started\n  Preparing editable metadata (pyproject.toml): finished with status 'done'\nBuilding wheels for collected packages: PyJWT\n  Building editable for PyJWT (pyproject.toml): started\n  Building editable for PyJWT (pyproject.toml): finished with status 'done'\n  Created wheel for PyJWT: filename=pyjwt-2.10.1-0.editable-py3-none-any.whl size=2904 sha256=777dae167faaa9d814e98991bc4ee02525d9bcde66b70877f9055c3b88fd3af5\n  Stored in directory: /tmp/pip-ephem-wheel-cache-rgx5qobe/wheels/80/75/f6/d63789e3414f7f88206102fa596a8ddafc889f48984e8712b3\nSuccessfully built PyJWT\nInstalling collected packages: PyJWT\n  Attempting uninstall: PyJWT\n    Found existing installation: PyJWT 2.10.1\n    Can't uninstall 'PyJWT'. No files were found to uninstall.\nSuccessfully installed PyJWT-2.10.1"
+        },
+        {
+          "command": "pytest --continue-on-collection-errors tests",
+          "exit_code": 4,
+          "output": "The command executed was `/usr/bin/docker exec --workdir /workspace python-test-pyjwt_baseline pytest --continue-on-collection-errors tests`.\nIt returned with code 4\nThe content of stdout is ''\nThe content of stderr is '/usr/local/lib/python3.10/site-packages/_pytest/config/__init__.py:318: PluggyTeardownRaisedWarning: A plugin raised an exception during an old-style hookwrapper teardown.\nPlugin: helpconfig, Hook: pytest_cmdline_parse\nConftestImportFailure: ImportError: cannot import name 'NotRequired' from 'typing' (/usr/local/lib/python3.10/typing.py) (from /workspace/tests/conftest.py)\nFor more information see https://pluggy.readthedocs.io/en/stable/api_reference.html#pluggy.PluggyTeardownRaisedWarning\n  config = pluginmanager.hook.pytest_cmdline_parse(\nImportError while loading conftest '/workspace/tests/conftest.py'.\ntests/conftest.py:3: in <module>\n    from .utils import load_key\ntests/utils.py:7: in <module>\n    from jwt.algorithms import has_crypto\njwt/__init__.py:16: in <module>\n    from .api_jwt import (\njwt/api_jwt.py:9: in <module>\n    from .algorithms import Algorithm, get_default_algorithms, has_crypto\njwt/algorithms.py:9: in <module>\n    from .types import JWKDict\njwt/types.py:1: in <module>\n    from typing import Any, Callable, Dict, List, NotRequired, TypedDict\nE   ImportError: cannot import name 'NotRequired' from 'typing' (/usr/local/lib/python3.10/typing.py)\n'\n"
+        }
+      ],
+      "last_exit_code": 4,
+      "pytest_results": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "total": 299,
+        "success_rate": 0.0
+      },
+      "container_id": "5497bca22fd298d9dcf2ad2d1a3f0e2e6d17167c40c4df09007d3a664c2a533d"
+    },
+    "pytest_results": {
+      "passed": 0,
+      "failed": 0,
+      "errors": 0,
+      "total": 299,
+      "success_rate": 0.0
+    }
+  },
+  "test_score": 0,
+  "score": 0,
+  "runner": "claude_code",
+  "arm": "baseline",
+  "error": "",
+  "claude_stdout_log": "workspaces/pyjwt_baseline/claude_stdout.log",
+  "claude_stderr_log": "workspaces/pyjwt_baseline/claude_stderr.log",
+  "saved_at": "2026-05-11 05:54:05"
+}

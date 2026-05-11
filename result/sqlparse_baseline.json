@@ -1,0 +1,62 @@
+{
+  "task_uuid": "sqlparse_baseline",
+  "workspace_path": "workspaces/sqlparse_baseline/workspace",
+  "config_path": "",
+  "container_id": "",
+  "container_name": "",
+  "exit_code": 0,
+  "module_name": "sonnet",
+  "pro_name": "sqlparse",
+  "port": 0,
+  "logs_length": 0,
+  "status": "completed",
+  "post_process_result": {
+    "status": "success",
+    "task_uuid": "sqlparse_baseline",
+    "zip_path": "workspaces/sqlparse_baseline/workspace.zip",
+    "log_path": "workspaces/sqlparse_baseline/log.log",
+    "image_info": {
+      "full_tag": "sqlparse:1.0"
+    },
+    "test_image_tag": "python-test-sqlparse_baseline",
+    "test_image_id": "sha256:86bae645fbd870d62b8f93c3e18821bc92638a6283945be37235834fa3ec44d1",
+    "test_results": {
+      "command_results": [
+        {
+          "command": "pip install -e .",
+          "exit_code": 0,
+          "output": "Obtaining file:///workspace\n  Installing build dependencies: started\n  Installing build dependencies: finished with status 'done'\n  Checking if build backend supports build_editable: started\n  Checking if build backend supports build_editable: finished with status 'done'\n  Getting requirements to build editable: started\n  Getting requirements to build editable: finished with status 'done'\n  Installing backend dependencies: started\n  Installing backend dependencies: finished with status 'done'\n  Preparing editable metadata (pyproject.toml): started\n  Preparing editable metadata (pyproject.toml): finished with status 'done'\nBuilding wheels for collected packages: sqlparse\n  Building editable for sqlparse (pyproject.toml): started\n  Building editable for sqlparse (pyproject.toml): finished with status 'done'\n  Created wheel for sqlparse: filename=sqlparse-0.5.4.dev0-py3-none-any.whl size=2981 sha256=dc3e4328d3fc264e7b57be729c586cb5ff832714f131283340518cef05e2ed01\n  Stored in directory: /tmp/pip-ephem-wheel-cache-ukowf8in/wheels/80/75/f6/d63789e3414f7f88206102fa596a8ddafc889f48984e8712b3\nSuccessfully built sqlparse\nInstalling collected packages: sqlparse\nSuccessfully installed sqlparse-0.5.4.dev0"
+        },
+        {
+          "command": "pytest --continue-on-collection-errors tests",
+          "exit_code": 137,
+          "output": "The command executed was `/usr/bin/docker exec --workdir /workspace python-test-sqlparse_baseline pytest --continue-on-collection-errors tests`.\nIt returned with code 137\nThe content of stdout is '============================= test session starts ==============================\nplatform linux -- Python 3.10.11, pytest-8.4.1, pluggy-1.6.0\nrootdir: /workspace\nconfigfile: pyproject.toml\ncollected 464 items\n\ntests/test_cli.py FF...FFF.......FF                                      [  3%]\ntests/test_format.py F.F..FFFFFFFFFFFFFFFFF.FF.FFFFFFFFFFFF'\nThe content of stderr is ''\n"
+        }
+      ],
+      "last_exit_code": 137,
+      "pytest_results": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "total": 461,
+        "success_rate": 0.0
+      },
+      "container_id": "cd7e74d8c0347d1df4778bbd2ebc496f80e96f3cfef200f54dc34d7d220a87f3"
+    },
+    "pytest_results": {
+      "passed": 0,
+      "failed": 0,
+      "errors": 0,
+      "total": 461,
+      "success_rate": 0.0
+    }
+  },
+  "test_score": 0,
+  "score": 0,
+  "runner": "claude_code",
+  "arm": "baseline",
+  "error": "",
+  "claude_stdout_log": "workspaces/sqlparse_baseline/claude_stdout.log",
+  "claude_stderr_log": "workspaces/sqlparse_baseline/claude_stderr.log",
+  "saved_at": "2026-05-11 09:06:06"
+}
