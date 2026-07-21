@@ -1,0 +1,37 @@
+# sseval default experiment configuration.
+# Every value here can be overridden by a run-specific config passed to
+# `sseval run --config <file>` (later files win key-by-key), or by CLI flags.
+# No path in this file may be absolute: all run state lives under `run_root`.
+
+experiment:
+  name: null              # REQUIRED per run, e.g. "ss-2.1.2-vs-direct-2026-07"
+  seed: 0                 # base seed; rollout k uses seed + k
+  rollouts: 5             # independent rollouts per (task, mode) cell
+  modes: [direct, synspec]  # conditions; direct is the ablation control
+
+agent:
+  ss_version: null        # REQUIRED: synergyspec-selfevolving version under test
+  opencode_version: "1.17.7"
+  model: null             # REQUIRED: single pinned model id for all scored runs
+  fallback_model: null    # forbidden for scored runs; may be set for smoke runs only
+  max_attempts: 3
+  attempt_timeout_s: 1200
+  max_total_s: 3300
+
+docker:
+  builder_image: "ss-smoke-builder"   # tagged with ss_version at build time
+  egress: open            # open | blocked  (blocked = no outbound network except model API proxy)
+
+paths:
+  run_root: "./runs"      # all run state (workspaces, ocdata, finalize) below this
+  results_root: "./results"  # committed results-as-data (results.jsonl, manifests)
+
+benchmark:
+  suite: nl2repo          # nl2repo | swechain
+  tasks: all              # "all" or explicit list, e.g. [aiofiles, jsonlines]
+  # Grading image per task; pin by digest before release (task.yaml overrides).
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"
+
+gates:
+  leak_gate: required     # required: a run without a clean leak verdict is invalid
+  workspace_purity: required  # workspace must contain ONLY the task seed before agent start

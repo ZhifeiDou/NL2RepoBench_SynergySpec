@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this evaluation harness, please cite it as below."
+title: "sseval: a reproducible evaluation harness for synergyspec-selfevolving coding-agent experiments"
+authors:
+  - family-names: "Dou"
+    given-names: "Zhifei"
+version: 0.1.0
+date-released: 2026-07-20
+license: Apache-2.0
+references:
+  - type: software
+    title: "NL2RepoBench"
+    url: "https://github.com/multimodal-art-projection/NL2RepoBench"
+  - type: article
+    title: "SWE-Chain: Benchmarking Coding Agents on Chained Release-Level Package Upgrades"
+    url: "https://arxiv.org/abs/2605.14415"

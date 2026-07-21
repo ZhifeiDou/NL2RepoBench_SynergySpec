@@ -1,0 +1,6 @@
+task-name,Level
+jsonlines,Easy
+unittest-parametrize,Easy
+aiofiles,Medium
+math-verify,Medium
+bleach,Hard

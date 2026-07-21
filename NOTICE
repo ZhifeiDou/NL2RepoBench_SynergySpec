@@ -1,0 +1,18 @@
+sseval — evaluation harness for synergyspec-selfevolving coding-agent experiments
+Copyright 2026 Zhifei Dou
+
+This repository contains task *specifications* (benchmarks/nl2repo/tasks/*/start.md
+and task metadata) derived from the NL2RepoBench benchmark:
+  https://github.com/multimodal-art-projection/NL2RepoBench
+
+Golden evaluation test suites are NOT redistributed in this repository. Grading
+pulls them at evaluation time from the NL2RepoBench GHCR images
+(ghcr.io/multimodal-art-projection/nl2repobench/<task>), which package the
+upstream projects' own test suites. The upstream projects referenced by the
+task set include (with their licenses):
+  - aiofiles (Apache-2.0)
+  - bleach (Apache-2.0)
+  - jsonlines (BSD-3-Clause)
+  - math-verify (Apache-2.0)
+  - unittest-parametrize (MIT)
+See benchmarks/nl2repo/ATTRIBUTION.md for details and per-task provenance.

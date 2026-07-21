@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==75.8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sseval"
+version = "0.1.0"
+description = "Reproducible evaluation harness for synergyspec-selfevolving coding-agent experiments on NL2Repo-style benchmarks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "pyyaml==6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+]
+
+[project.scripts]
+sseval = "sseval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

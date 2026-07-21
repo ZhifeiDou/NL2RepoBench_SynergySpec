@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.hypothesis/
+.coverage
+coverage.xml
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Run-time state (never commit live run trees; shipped results go under results/ explicitly)
+runs/
+_ocdata/
+*.log
+session-*.md
+opencode.db*
+
+# Secrets
+.env
+auth.json
+*.key
+
+# Node (agent toolchain is containerized; nothing node-side belongs here)
+node_modules/
+.opencode/
+
+# Vendored reference checkouts (pinned by commit in benchmarks/*/README.md;
+# convert to git submodules before release)
+vendor/
+
+# The pre-sseval lab archive lives here, untracked
+archive/
