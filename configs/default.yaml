@@ -1,7 +1,7 @@
 # sseval default experiment configuration.
-# Every value here can be overridden by a run-specific config passed to
-# `sseval run --config <file>` (later files win key-by-key), or by CLI flags.
-# No path in this file may be absolute: all run state lives under `run_root`.
+# Copy this template and pass the resulting single file to
+# `sseval run --config <file>`. Config-file merging is not implemented.
+# No path in this template is absolute: run state lives under `run_root`.
 
 experiment:
   name: null              # REQUIRED per run, e.g. "ss-2.1.2-vs-direct-2026-07"
@@ -11,27 +11,40 @@ experiment:
 
 agent:
   ss_version: null        # REQUIRED: synergyspec-selfevolving version under test
-  opencode_version: "1.17.7"
   model: null             # REQUIRED: single pinned model id for all scored runs
-  fallback_model: null    # forbidden for scored runs; may be set for smoke runs only
+  # Must remain null for `sseval run`. The lower-level ss_build.sh accepts a
+  # fallback only for explicitly unscored, operator-driven smoke work.
+  fallback_model: null
+  # Optional credential path mounted read-only; never place auth.json in the
+  # opencode config tree, whose full non-secret contents are hashed.
+  # auth_file: null
   max_attempts: 3
   attempt_timeout_s: 1200
   max_total_s: 3300
+  # Learning is post-score and runs on a disposable workspace copy.
+  # with_learn: false
+  # Carry validated policy/episode lineage independently per synspec rollout.
+  # sequential_lineage: false
+  # Optional operator-local self-evolution root. Requires both flags above and
+  # a non-empty, readable policy/ tree with no links/junctions/special nodes.
+  # initial_lineage: null
 
 docker:
-  builder_image: "ss-smoke-builder"   # tagged with ss_version at build time
-  egress: open            # open | blocked  (blocked = no outbound network except model API proxy)
+  # Only "open" is implemented. The runner rejects "blocked" until a
+  # model-API allowlist proxy exists; it never silently claims isolation.
+  egress: open
 
 paths:
-  run_root: "./runs"      # all run state (workspaces, ocdata, finalize) below this
-  results_root: "./results"  # committed results-as-data (results.jsonl, manifests)
+  # configHash covers this YAML plus the immutable full opencode-config snapshot.
+  # Cells land below <experiment-slug>-<config-hash12>/<version>/<task>/...
+  # while per-version results.jsonl aggregates remain directly below run_root.
+  run_root: "./runs"
 
 benchmark:
-  suite: nl2repo          # nl2repo | swechain
   tasks: all              # "all" or explicit list, e.g. [aiofiles, jsonlines]
-  # Grading image per task; pin by digest before release (task.yaml overrides).
+  # Grading image per task. Pin the digest directly in this template before a
+  # release; no task.yaml override loader exists yet.
   image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"
 
-gates:
-  leak_gate: required     # required: a run without a clean leak verdict is invalid
-  workspace_purity: required  # workspace must contain ONLY the task seed before agent start
+# Leak attestation and workspace purity are unconditional scored-run
+# invariants in the runner, not configurable gates.

@@ -16,6 +16,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest==8.3.4",
+    "ruff==0.16.0",
+    "mypy==2.3.0",
+    "types-PyYAML==6.0.12.20260724",
 ]
 
 [project.scripts]
@@ -23,3 +26,60 @@ sseval = "sseval.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.data-files]
+"share/sseval/scripts" = [
+    "scripts/ss_build.sh",
+]
+"share/sseval/benchmarks/nl2repo/tasks" = [
+    "benchmarks/nl2repo/tasks/task_difficulty.csv",
+]
+"share/sseval/benchmarks/nl2repo/tasks/aiofiles" = [
+    "benchmarks/nl2repo/tasks/aiofiles/start.md",
+    "benchmarks/nl2repo/tasks/aiofiles/test_case_count.txt",
+    "benchmarks/nl2repo/tasks/aiofiles/test_commands.json",
+    "benchmarks/nl2repo/tasks/aiofiles/test_files.json",
+]
+"share/sseval/benchmarks/nl2repo/tasks/bleach" = [
+    "benchmarks/nl2repo/tasks/bleach/start.md",
+    "benchmarks/nl2repo/tasks/bleach/test_case_count.txt",
+    "benchmarks/nl2repo/tasks/bleach/test_commands.json",
+    "benchmarks/nl2repo/tasks/bleach/test_files.json",
+]
+"share/sseval/benchmarks/nl2repo/tasks/jsonlines" = [
+    "benchmarks/nl2repo/tasks/jsonlines/start.md",
+    "benchmarks/nl2repo/tasks/jsonlines/test_case_count.txt",
+    "benchmarks/nl2repo/tasks/jsonlines/test_commands.json",
+    "benchmarks/nl2repo/tasks/jsonlines/test_files.json",
+]
+"share/sseval/benchmarks/nl2repo/tasks/math-verify" = [
+    "benchmarks/nl2repo/tasks/math-verify/start.md",
+    "benchmarks/nl2repo/tasks/math-verify/test_case_count.txt",
+    "benchmarks/nl2repo/tasks/math-verify/test_commands.json",
+    "benchmarks/nl2repo/tasks/math-verify/test_files.json",
+]
+"share/sseval/benchmarks/nl2repo/tasks/unittest-parametrize" = [
+    "benchmarks/nl2repo/tasks/unittest-parametrize/start.md",
+    "benchmarks/nl2repo/tasks/unittest-parametrize/test_case_count.txt",
+    "benchmarks/nl2repo/tasks/unittest-parametrize/test_commands.json",
+    "benchmarks/nl2repo/tasks/unittest-parametrize/test_files.json",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+exclude = ["archive", "results", "runs", "vendor"]
+
+[tool.ruff.lint]
+# Pin the policy as well as the Ruff binary. Ruff's release defaults can grow;
+# these are the historical high-signal correctness rules used by this project.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src"]
+pretty = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["archive", "results", "runs", "vendor", ".git", ".venv"]

@@ -1,0 +1,32 @@
+# Historical continuation of nl2repo-ss-devsedfix1-selfevo-2026-07-22 after
+# the original change-name bug. The aiofiles cell was already banked and its
+# policy had not evolved, so this portable recipe starts from the frozen image
+# seed. Re-running now uses the current post-score protocol: isolated golden
+# score + leak attestation -> verified objective -> learn-only episode. It does
+# not use the superseded agent-authored synspec-run-tests/verify reward path and
+# is therefore not a byte-for-byte replay of the July 2026 campaign.
+experiment:
+  name: nl2repo-ss-devsedfix1-selfevo-2026-07-22
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.3-dev.sedfix1"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 6000
+  with_learn: true
+  sequential_lineage: true
+
+docker:
+  egress: open
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: [bleach, jsonlines, math-verify, unittest-parametrize]
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

@@ -1,0 +1,42 @@
+# Smoke 2026-07-27: CURRENT SynergySpec pack (3.0.3 @ c698c77, the /hgm commit)
+# on ONE NL2Repo sample task, to validate the pack end-to-end and then exercise
+# the new /synspec:hgm skill (population/tree-search evolution lane) against
+# the completed change.
+#
+# Pack: docker/pkg/synergyspec-selfevolving-3.0.3.tgz
+# (sha256 f0b3312e4f241e09e718b9f006c9e9dfca53c7e5a89e87a424e5afe2d425da15,
+# npm-packed from /d/SynergySpec-SelfEvolving HEAD c698c77, branch
+# self-evolving, working tree clean). Registry latest is 3.0.2.
+# The unpublished pack is not shipped; stage it with a matching local
+# docker/pkg/SHA256SUMS entry before attempting an exact replay.
+#
+# with_learn stays ON. The current runner no longer treats an agent-authored
+# synspec-verify pass as reward: after isolated scoring and leak attestation it
+# stages the harness-owned golden objective and a verification report, then
+# invokes the learn-only episode. The /hgm exercise itself remains a separate,
+# post-run operation over a scratch copy of the scored workspace.
+experiment:
+  name: nl2repo-hgm-smoke-2026-07-27
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.3"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 6000
+  with_learn: true
+  sequential_lineage: true
+
+docker:
+  egress: open
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: [unittest-parametrize]
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

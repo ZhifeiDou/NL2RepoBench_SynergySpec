@@ -19,8 +19,10 @@ evaluation time. This means:
 2. this repository does not redistribute upstream test suites, avoiding the
    license-compliance burden of carrying third-party code.
 
-Each task's grading image digest is recorded in the task metadata so results
-are tied to an exact test-suite version.
+The task metadata currently records only the mutable `:1.0` grading-image tag,
+not an image digest. Results are therefore **not** tied to an immutable
+test-suite image; disclose this provenance limitation until per-task digests
+are added and enforced.
 
 ## Upstream projects referenced by the task set
 

@@ -1,0 +1,1 @@
+# Keeps docker/pkg in clean clones so builder.Dockerfile's COPY always has a source.

@@ -11,8 +11,8 @@ calls + their results.
 It is deliberately SCHEMA-AGNOSTIC: it reads `sqlite_master` first and only
 queries tables that actually exist, pulling the columns it finds. opencode has
 churned its schema across versions, so we degrade gracefully rather than assume
-a fixed layout. Whatever rows we manage to extract are also dumped raw into
-skeleton.json so nothing is lost even when our interpretation is imperfect.
+a fixed layout. Bounded raw row windows are included in skeleton.json; explicit
+truncation metadata records whenever resource ceilings prevent a complete dump.
 
 Outputs (under <out-dir>, default <ocdata-parent>/finalize/trajectory):
   skeleton.json   best-effort ordered event list + raw extracted rows + status
@@ -21,9 +21,11 @@ Outputs (under <out-dir>, default <ocdata-parent>/finalize/trajectory):
 
 Status values (mirrors the missing/locked/empty handling the contract asks for):
   exported       db present and at least partially read
+  exported-partial resource/WAL/log limits made the export incomplete
   db-missing     no opencode.db found under <ocdata>
   db-unreadable  db present but could not be opened / queried
   db-empty       db opened but yielded no messages/parts/events
+  write-failed   output artifacts could not be persisted (exit nonzero)
 
 Design notes
 ------------
@@ -31,8 +33,8 @@ Design notes
 * Cross-platform: mirrors the os.name / WSL conventions used by score.py
   and leak_gate.py. Path handling stays str/os-based so it works on the Windows
   host (py -3.12) and inside WSL Ubuntu (python3) alike.
-* Never raises on bad data — every extraction step is best-effort and records a
-  note instead of crashing.
+* Bad input data degrades to an explicit status/note. Output persistence
+  failures exit nonzero so stale trajectory artifacts cannot masquerade as new.
 
 CLI:
   python -m sseval.trajectory --ocdata <dir> [--out-dir <dir>] [--json]
@@ -45,6 +47,14 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+
+
+MAX_DB_ROWS_PER_TABLE = 10_000
+MAX_DB_CELL_CHARS = 256_000
+MAX_DB_TABLE_CHARS = 8_000_000
+MAX_BUILD_LOG_FILES = 100
+MAX_BUILD_LOG_BYTES = 2_000_000
+MAX_BUILD_LOG_TOTAL_BYTES = 16_000_000
 
 
 # --------------------------------------------------------------------------- #
@@ -113,14 +123,17 @@ def copy_db(db_path, tmpdir):
 
     We snapshot to a temp file so we open a stable, unlocked copy: the live db
     may be WAL-journalled and held open by another process. Returns the temp db
-    path, or None if even the main file could not be copied.
+    ``(path, sidecar_errors)``; path is None if the main file could not be
+    copied. Sidecar failures mean the snapshot may be incomplete and must be
+    reflected in the exported status.
     """
     dest = os.path.join(tmpdir, "opencode.db")
     try:
         shutil.copy2(db_path, dest)
     except Exception as exc:  # noqa: BLE001
         log(f"WARNING could not copy db {db_path}: {exc}")
-        return None
+        return None, [f"main database copy failed: {exc}"]
+    errors = []
     for ext in ("-wal", "-shm"):
         side = db_path + ext
         if os.path.isfile(side):
@@ -128,30 +141,50 @@ def copy_db(db_path, tmpdir):
                 shutil.copy2(side, dest + ext)
             except Exception as exc:  # noqa: BLE001
                 log(f"WARNING could not copy sidecar {side}: {exc}")
-    return dest
+                errors.append(f"could not copy {os.path.basename(side)}: {exc}")
+    return dest, errors
 
 
 def open_ro(db_path):
     """
     Open a SQLite db read-only via a file: URI. Falls back to a plain connect
-    if URI mode is unavailable. Returns a connection or None.
+    if URI mode is unavailable. Returns (connection or None, wal_replayed).
+
+    `wal_replayed` is False when the connection reads CHECKPOINTED PAGES ONLY,
+    which means the tail of the session — everything still in the -wal sidecar —
+    is invisible. copy_db deliberately copies that sidecar, and immutable=1 then
+    tells SQLite to ignore it, so the export silently lost the end of the
+    trajectory while reporting `"truncated": false`. mode=ro (no immutable) is
+    tried first for exactly that reason; same choice, same reason, as
+    smoke.read_tool_calls and leak_gate._ro_db_uri.
     """
+    safe = db_path.replace("?", "%3f").replace("#", "%23")
     try:
-        # immutable=1 tells SQLite the file won't change, avoiding WAL replay
-        # against sidecars we may or may not have copied successfully.
-        uri = "file:" + db_path.replace("?", "%3f").replace("#", "%23") + "?mode=ro&immutable=1"
+        con = sqlite3.connect("file:" + safe + "?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        return con, True
+    except Exception as exc:  # noqa: BLE001
+        # A WAL db whose -shm cannot be read/created has no WAL-aware read-only
+        # open. Fall back, but SAY the read is partial rather than implying it
+        # is complete.
+        log(f"WARNING WAL-aware read-only open failed ({exc}); "
+            f"reading checkpointed pages only — the trajectory tail may be missing")
+    try:
+        uri = "file:" + safe + "?mode=ro&immutable=1"
         con = sqlite3.connect(uri, uri=True)
         con.row_factory = sqlite3.Row
-        return con
+        return con, False
     except Exception as exc:  # noqa: BLE001
         log(f"WARNING read-only URI open failed ({exc}); retrying plain connect")
     try:
+        # A plain connect DOES replay the -wal sidecar (it is a read-write open
+        # of a copy in a temp dir, so this is safe and complete).
         con = sqlite3.connect(db_path)
         con.row_factory = sqlite3.Row
-        return con
+        return con, True
     except Exception as exc:  # noqa: BLE001
         log(f"WARNING plain connect failed: {exc}")
-        return None
+        return None, False
 
 
 def list_tables(con):
@@ -166,10 +199,17 @@ def list_tables(con):
         return set()
 
 
+def quote_identifier(identifier):
+    """Safely quote one SQLite identifier."""
+    if not isinstance(identifier, str):
+        raise TypeError("SQLite identifier must be text")
+    return '"' + identifier.replace('"', '""') + '"'
+
+
 def table_columns(con, table):
     """Return the column names for `table` (empty list on failure)."""
     try:
-        cur = con.execute(f'PRAGMA table_info("{table}")')
+        cur = con.execute(f"PRAGMA table_info({quote_identifier(table)})")
         return [r[1] for r in cur.fetchall()]
     except Exception as exc:  # noqa: BLE001
         log(f"WARNING could not read columns of {table}: {exc}")
@@ -177,17 +217,81 @@ def table_columns(con, table):
 
 
 def fetch_rows(con, table):
-    """SELECT * from a table as a list of plain dicts (best-effort)."""
+    """Read a bounded newest window from a table.
+
+    Returns ``(rows, info)``. Agent-controlled text/blob cells are clipped in
+    SQLite before crossing into Python, and both row and per-table character
+    budgets are hard limits.
+    """
+    info = {
+        "truncated": False,
+        "rowLimit": False,
+        "cellLimit": False,
+        "charLimit": False,
+        "error": None,
+    }
     try:
-        cur = con.execute(f'SELECT * FROM "{table}"')
-        cols = [d[0] for d in cur.description]
+        cols = table_columns(con, table)
+        if not cols:
+            raise sqlite3.DatabaseError(f"table {table!r} has no readable columns")
+        expressions = []
+        flags = []
+        for idx, col in enumerate(cols):
+            quoted = quote_identifier(col)
+            expressions.append(
+                f"CASE WHEN typeof({quoted}) IN ('text','blob') "
+                f"AND length({quoted}) > {MAX_DB_CELL_CHARS} "
+                f"THEN substr({quoted},1,{MAX_DB_CELL_CHARS}) "
+                f"ELSE {quoted} END AS {quoted}"
+            )
+            flags.append(
+                f"CASE WHEN typeof({quoted}) IN ('text','blob') "
+                f"AND length({quoted}) > {MAX_DB_CELL_CHARS} "
+                f'THEN 1 ELSE 0 END AS "__sseval_truncated_{idx}"'
+            )
+        order = (
+            f" ORDER BY {quote_identifier('time_created')} DESC"
+            if "time_created" in cols
+            else ""
+        )
+        sql = (
+            f"SELECT {', '.join(expressions + flags)} "
+            f"FROM {quote_identifier(table)}{order} "
+            f"LIMIT {MAX_DB_ROWS_PER_TABLE + 1}"
+        )
+        cur = con.execute(sql)
         out = []
-        for row in cur.fetchall():
-            out.append({c: row[i] for i, c in enumerate(cols)})
-        return out
+        chars = 0
+        for row_number, row in enumerate(cur, 1):
+            if row_number > MAX_DB_ROWS_PER_TABLE:
+                info["rowLimit"] = True
+                info["truncated"] = True
+                break
+            if any(bool(row[len(cols) + idx]) for idx in range(len(cols))):
+                info["cellLimit"] = True
+                info["truncated"] = True
+            record = {col: row[idx] for idx, col in enumerate(cols)}
+            row_chars = sum(
+                len(value)
+                if isinstance(value, (str, bytes, bytearray))
+                else 16
+                for value in record.values()
+                if value is not None
+            )
+            if chars + row_chars > MAX_DB_TABLE_CHARS:
+                info["charLimit"] = True
+                info["truncated"] = True
+                break
+            chars += row_chars
+            out.append(record)
+        if order:
+            out.reverse()
+        return out, info
     except Exception as exc:  # noqa: BLE001
         log(f"WARNING could not read rows of {table}: {exc}")
-        return []
+        info["error"] = str(exc)
+        info["truncated"] = True
+        return [], info
 
 
 # --------------------------------------------------------------------------- #
@@ -344,15 +448,22 @@ def reconstruct(con, tables):
       stats  = {totalToolCalls, sessions[...], counts}
     """
     raw = {}
+    read_info = {}
+
+    def read_table(name):
+        if name not in tables:
+            return []
+        rows, info = fetch_rows(con, name)
+        read_info[name] = info
+        return rows
+
     # Pull the core tables if present.
-    message_rows = fetch_rows(con, "message") if "message" in tables else []
-    part_rows = fetch_rows(con, "part") if "part" in tables else []
-    session_rows = fetch_rows(con, "session") if "session" in tables else []
-    todo_rows = fetch_rows(con, "todo") if "todo" in tables else []
-    sess_msg_rows = (
-        fetch_rows(con, "session_message") if "session_message" in tables else []
-    )
-    event_rows = fetch_rows(con, "event") if "event" in tables else []
+    message_rows = read_table("message")
+    part_rows = read_table("part")
+    session_rows = read_table("session")
+    todo_rows = read_table("todo")
+    sess_msg_rows = read_table("session_message")
+    event_rows = read_table("event")
 
     raw["message"] = message_rows
     raw["part"] = part_rows
@@ -416,6 +527,15 @@ def reconstruct(con, tables):
         "sessionCount": len(session_rows),
         "todoCount": len(todo_rows),
         "primarySession": primary_session,
+        "tableReads": read_info,
+        "truncatedTables": sorted(
+            name for name, info in read_info.items() if info.get("truncated")
+        ),
+        "tableReadErrors": {
+            name: info["error"]
+            for name, info in read_info.items()
+            if info.get("error")
+        },
     }
     return events, raw, stats
 
@@ -423,12 +543,18 @@ def reconstruct(con, tables):
 # --------------------------------------------------------------------------- #
 # Rendering
 # --------------------------------------------------------------------------- #
-def render_skeleton(events, raw, stats, status, tables, notes):
+def render_skeleton(events, raw, stats, status, tables, notes, truncated=False):
     """
     Build the skeleton.json object. Mirrors the reference episode skeleton keys
     (harness, events, totalToolCalls, truncated, preTruncationEventCount,
     statedPlanPresent) and ADDS the raw extracted rows + status so nothing is
     lost and downstream joins stay stable.
+
+    `truncated` was previously hardcoded False, which made the export assert
+    completeness it had not established: when the db was opened with
+    immutable=1 the -wal tail was dropped and the file still said
+    `"truncated": false`. A consumer cannot tell a short session from a
+    truncated read unless this field is real.
     """
     stated_plan = stats.get("todoCount", 0) > 0 or any(
         e.get("kind") == "tool-call" and e.get("tool") == "todowrite" for e in events
@@ -438,14 +564,14 @@ def render_skeleton(events, raw, stats, status, tables, notes):
         "status": status,
         "events": events,
         "totalToolCalls": stats.get("totalToolCalls", 0),
-        "truncated": False,
+        "truncated": bool(truncated),
         "preTruncationEventCount": len(events),
         "statedPlanPresent": bool(stated_plan),
         "stats": stats,
         "tablesPresent": sorted(tables),
         "notes": notes,
-        # Raw rows kept verbatim so the export is lossless even if our event
-        # interpretation misses something. event table is bounded to a sample.
+        # Bounded raw rows preserve interpretation context without allowing an
+        # agent-controlled database to make the export consume unbounded memory.
         "raw": raw,
     }
 
@@ -591,34 +717,69 @@ def render_transcript(events, raw, stats, status, build_logs, notes):
 
 
 def read_build_logs(ocdata):
-    """Read <ocdata>/ss_build_logs/*.log -> list of (name, content)."""
+    """Read bounded tails of ``ss_build_logs/*.log``.
+
+    Returns ``(logs, notes, truncated)``.
+    """
     logs = []
+    notes = []
+    truncated = False
     log_dir = os.path.join(ocdata, "ss_build_logs")
     if not os.path.isdir(log_dir):
-        return logs
+        return logs, notes, truncated
     try:
         names = sorted(os.listdir(log_dir))
-    except OSError:
-        return logs
-    for name in names:
-        if not name.endswith(".log"):
-            continue
+    except OSError as exc:
+        return logs, [f"could not list build logs: {exc}"], True
+    log_names = [name for name in names if name.endswith(".log")]
+    if len(log_names) > MAX_BUILD_LOG_FILES:
+        truncated = True
+        notes.append(
+            f"build log scan capped at {MAX_BUILD_LOG_FILES} file(s)"
+        )
+    total_bytes = 0
+    for name in log_names[-MAX_BUILD_LOG_FILES:]:
         path = os.path.join(log_dir, name)
         if not os.path.isfile(path):
             continue
         try:
+            remaining = MAX_BUILD_LOG_TOTAL_BYTES - total_bytes
+            if remaining <= 0:
+                truncated = True
+                notes.append(
+                    f"build log scan capped at {MAX_BUILD_LOG_TOTAL_BYTES} bytes"
+                )
+                break
+            limit = min(MAX_BUILD_LOG_BYTES, remaining)
             with open(path, "rb") as fh:
-                data = fh.read()
+                size = os.path.getsize(path)
+                if size > limit:
+                    fh.seek(size - limit)
+                data = fh.read(limit)
+            total_bytes += len(data)
+            file_truncated = size > limit
+            if file_truncated:
+                truncated = True
+                newline = data.find(b"\n")
+                data = data[newline + 1:] if newline >= 0 else b""
+                notes.append(
+                    f"{name} truncated to newest {limit} bytes"
+                )
             if b"\x00" in data:
+                notes.append(f"{name} skipped: binary/NUL content")
                 continue
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
                 text = data.decode("latin-1", "replace")
+            if file_truncated:
+                text = "[...bounded log tail...]\n" + text
             logs.append((name, text))
         except Exception as exc:  # noqa: BLE001
             log(f"WARNING could not read build log {path}: {exc}")
-    return logs
+            notes.append(f"could not read build log {name}: {exc}")
+            truncated = True
+    return logs, notes, truncated
 
 
 # --------------------------------------------------------------------------- #
@@ -676,6 +837,29 @@ def default_out_dir(ocdata):
     return os.path.join(parent, "finalize", "trajectory")
 
 
+def persist_outputs_atomic(out_dir, skeleton, transcript):
+    """Stage both trajectory artifacts before publishing either one."""
+    stage_dir = None
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        stage_dir = tempfile.mkdtemp(prefix=".trajectory-stage-", dir=out_dir)
+        staged_skeleton = os.path.join(stage_dir, "skeleton.json")
+        staged_transcript = os.path.join(stage_dir, "transcript.md")
+        with open(staged_skeleton, "w", encoding="utf-8") as fh:
+            json.dump(to_jsonable(skeleton), fh, indent=2)
+            fh.write("\n")
+        with open(staged_transcript, "w", encoding="utf-8") as fh:
+            fh.write(transcript)
+        os.replace(staged_skeleton, os.path.join(out_dir, "skeleton.json"))
+        os.replace(staged_transcript, os.path.join(out_dir, "transcript.md"))
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)
+    finally:
+        if stage_dir:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+
 def main(argv=None):
     configure_stdio()
     args = parse_args(argv)
@@ -707,15 +891,27 @@ def main(argv=None):
         status = "db-missing"
 
     tmpdir = None
+    wal_tail_lost = False
     if db_path is not None:
         tmpdir = tempfile.mkdtemp(prefix="ss_traj_")
         try:
-            tmp_db = copy_db(db_path, tmpdir)
+            tmp_db, sidecar_errors = copy_db(db_path, tmpdir)
             if tmp_db is None:
                 status = "db-unreadable"
                 notes.append(f"could not snapshot db: {db_path}")
             else:
-                con = open_ro(tmp_db)
+                if sidecar_errors:
+                    wal_tail_lost = True
+                    notes.extend(sidecar_errors)
+                con, wal_replayed = open_ro(tmp_db)
+                if not wal_replayed and os.path.isfile(tmp_db + "-wal"):
+                    # The sidecar was copied and then not read: the tail of the
+                    # session is genuinely missing from this export.
+                    wal_tail_lost = True
+                    notes.append(
+                        "read checkpointed pages only: the -wal sidecar was "
+                        "snapshotted but could not be replayed, so the end of "
+                        "the session is NOT in this export")
                 if con is None:
                     status = "db-unreadable"
                     notes.append("sqlite could not open the db copy")
@@ -727,7 +923,22 @@ def main(argv=None):
                             notes.append("db has no tables / unreadable schema")
                         else:
                             events, raw, stats = reconstruct(con, tables)
-                            if not events and stats.get("messageCount", 0) == 0:
+                            if stats.get("truncatedTables"):
+                                notes.append(
+                                    "bounded database extraction truncated table(s): "
+                                    + ", ".join(stats["truncatedTables"])
+                                )
+                                if status == "exported":
+                                    status = "exported-partial"
+                            if stats.get("tableReadErrors") and not events:
+                                status = "db-unreadable"
+                                notes.append(
+                                    "core trajectory table read failed: "
+                                    + ", ".join(
+                                        sorted(stats["tableReadErrors"])
+                                    )
+                                )
+                            elif not events and stats.get("messageCount", 0) == 0:
                                 status = "db-empty"
                                 notes.append("db opened but no messages/parts/events found")
                     finally:
@@ -740,33 +951,36 @@ def main(argv=None):
                 shutil.rmtree(tmpdir, ignore_errors=True)
 
     # ---- read build logs regardless of db state ----
-    build_logs = read_build_logs(ocdata) if os.path.isdir(ocdata) else []
+    if os.path.isdir(ocdata):
+        build_logs, log_notes, logs_truncated = read_build_logs(ocdata)
+        notes.extend(log_notes)
+    else:
+        build_logs, logs_truncated = [], False
     if build_logs:
         notes.append(f"folded {len(build_logs)} ss_build_logs/*.log file(s) into transcript")
+    if (wal_tail_lost or logs_truncated) and status == "exported":
+        status = "exported-partial"
 
     # ---- write outputs ----
-    os.makedirs(out_dir, exist_ok=True)
-    skeleton = render_skeleton(events, raw, stats, status, tables, notes)
+    skeleton = render_skeleton(events, raw, stats, status, tables, notes,
+                               truncated=(
+                                   wal_tail_lost
+                                   or logs_truncated
+                                   or bool(stats.get("truncatedTables"))
+                               ))
     skeleton_path = os.path.join(out_dir, "skeleton.json")
     transcript_path = os.path.join(out_dir, "transcript.md")
-
-    try:
-        with open(skeleton_path, "w", encoding="utf-8") as fh:
-            json.dump(to_jsonable(skeleton), fh, indent=2)
-            fh.write("\n")
+    transcript = render_transcript(events, raw, stats, status, build_logs, notes)
+    persistence_error = persist_outputs_atomic(
+        out_dir, skeleton, transcript
+    )
+    if persistence_error:
+        status = "write-failed"
+        notes.append(f"trajectory persistence failed: {persistence_error}")
+        log(f"ERROR writing trajectory artifacts: {persistence_error}")
+    else:
         log(f"wrote {skeleton_path}")
-    except Exception as exc:  # noqa: BLE001
-        log(f"ERROR writing skeleton.json: {exc}")
-        notes.append(f"skeleton write failed: {exc}")
-
-    try:
-        transcript = render_transcript(events, raw, stats, status, build_logs, notes)
-        with open(transcript_path, "w", encoding="utf-8") as fh:
-            fh.write(transcript)
         log(f"wrote {transcript_path}")
-    except Exception as exc:  # noqa: BLE001
-        log(f"ERROR writing transcript.md: {exc}")
-        notes.append(f"transcript write failed: {exc}")
 
     result = {
         "status": status,
@@ -789,9 +1003,9 @@ def main(argv=None):
     if args.json:
         print(json.dumps(result))
 
-    # exit 0 even when db missing/empty: the caller (smoke.py finalize) must
-    # always proceed; a non-export is signalled via the status field, not $?.
-    return 0
+    # Missing/empty input remains a persisted diagnostic. Failure to persist the
+    # diagnostic itself is different: callers must not consume stale artifacts.
+    return 1 if persistence_error else 0
 
 
 if __name__ == "__main__":

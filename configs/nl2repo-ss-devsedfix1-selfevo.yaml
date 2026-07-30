@@ -1,0 +1,46 @@
+# Campaign 2026-07-22: SynergySpec DEV build with the self-evolution loop ON.
+#
+# Version under test: synergyspec-selfevolving@3.0.3-dev.sedfix1 — an
+# UNPUBLISHED local dev build, installed into ss-smoke-builder from the packed
+# tarball docker/pkg/synergyspec-selfevolving-3.0.3-dev.sedfix1.tgz
+# (sha256 3e43a11a7d3c1277a1a85c6ec1837176794bdfa70a87d806db58e7491fd56ad4,
+# which must be added to the local docker/pkg/SHA256SUMS when the ignored pack
+# is staged). Registry latest is 3.0.2; reproducing this campaign requires that
+# exact tarball, not npm.
+#
+# Self-evolution: with_learn defers the episode until the isolated golden score
+# and leak gate have produced a verified objective. A separate learn-only
+# container consumes that read-only harness reward; agent-authored local tests
+# are not the reward signal. sequential_lineage carries an eligible policy
+# lineage from task k into task k+1 for the same (mode, rollout), so task order
+# remains part of the design. lineage_provenance.json records the source; the
+# first task starts from the frozen image seed at $SS_POLICY_SEED.
+#
+# NOTE: still n=1 per cell and no frozen-policy control arm in this campaign —
+# results characterize the learn lane end-to-end; comparative claims about
+# self-evolution need the paired frozen-policy control (see docs/PROTOCOL.md).
+experiment:
+  name: nl2repo-ss-devsedfix1-selfevo-2026-07-22
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.3-dev.sedfix1"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 6000        # build and post-score learn-only work share the budget
+  with_learn: true
+  sequential_lineage: true
+
+docker:
+  egress: open   # egress-blocked network not yet implemented; recorded per protocol
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: all     # alphabetical: aiofiles, bleach, jsonlines, math-verify, unittest-parametrize
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

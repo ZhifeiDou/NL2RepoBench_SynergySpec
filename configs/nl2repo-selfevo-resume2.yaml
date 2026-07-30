@@ -1,0 +1,39 @@
+# Frozen-seed continuation of nl2repo-ss-devsedfix1-selfevo-2026-07-22.
+#
+# Banked so far: aiofiles (171/211, leak-CLEAN; learn abstained via the
+# change-name bug, fixed) and bleach (valid, leak-CLEAN; learn abstained:
+# reward agent found install evidence partial — venv chmod EPERM on the 9p
+# workspace mount — and cold-start baseline impossible at policy v0).
+# Fixes since: drvfs metadata enabled (chmod now works on /mnt/d, so the
+# runner's clean-install venv succeeds), lineage carry now copies only
+# policy/ + episodes/ (snapshots/ excluded: prior-task file backups +
+# WinError 206). The original recipe pointed at a gitignored local lineage,
+# which made a clean checkout non-reproducible. This portable continuation
+# starts from the image's frozen policy seed and does not claim inherited
+# learning. A true resume needs a separately curated config whose
+# agent.initial_lineage is an available, verified lineage directory.
+experiment:
+  name: nl2repo-ss-devsedfix1-frozen-continuation-2026-07-22
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.3-dev.sedfix1"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 6000
+  with_learn: true
+  sequential_lineage: true
+
+docker:
+  egress: open
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: [jsonlines, math-verify, unittest-parametrize]
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

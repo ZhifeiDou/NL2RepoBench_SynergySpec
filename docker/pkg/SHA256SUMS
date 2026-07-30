@@ -1,0 +1,2 @@
+# Add one sha256sum line for each local *.tgz staged in this directory.
+# Clean clones contain no tarballs, so the committed manifest has no entries.

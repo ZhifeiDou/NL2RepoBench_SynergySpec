@@ -1,0 +1,6 @@
+experimentId,configHash,opencodeConfigHash,version,task,rollout,mode,model,seed,egress,built,attempts,imageId,builderProvenanceOk,passed,total,reportedCount,denominatorOk,passRate,scoreExitCode,leak_verdict,transcript_status,verdict,timestamp
+,,,3.0.2,aiofiles,0,synspec,,,,complete,2,,,0,211,,,0.0,,clean,scanned,valid,2026-07-21T03:31:09Z
+,,,3.0.2,bleach,0,synspec,,,,complete,2,,,64,186,,,0.344086,,clean,scanned,valid,2026-07-21T03:39:14Z
+,,,3.0.2,jsonlines,0,synspec,,,,complete,2,,,0,0,,,,,clean,scanned,valid,2026-07-21T14:47:13Z
+,,,3.0.2,math-verify,0,synspec,,,,complete,2,,,115,192,,,0.598958,,clean,scanned,valid,2026-07-21T15:05:42Z
+,,,3.0.2,unittest-parametrize,0,synspec,,,,complete,2,,,16,26,,,0.615385,,clean,scanned,valid,2026-07-21T15:23:07Z

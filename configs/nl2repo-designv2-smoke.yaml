@@ -1,0 +1,49 @@
+# Smoke 2026-07-28: CURRENT SynergySpec pack (3.0.3 working tree @ c698c77 +
+# uncommitted work) on ONE NL2Repo sample task. Focus: the reworked
+# architecture-v2 DESIGN artifact (design template / design_constitution /
+# design-document validation rework) and whether the pack still builds a
+# benchmark repo end-to-end.
+#
+# Pack: docker/pkg/synergyspec-selfevolving-3.0.3-dev.20260728.tgz
+# (sha256 059ccacae1bc612c846d271df85cae2bb290a4c4ebe00bbc7c31932c6d9c806e,
+# npm-packed from /d/SynergySpec-SelfEvolving branch self-evolving, HEAD
+# c698c77 + DIRTY working tree — provenance in
+# runs/_artifacts/evidence/provenance/provenance-20260728/).
+# The pack is gitignored; add the hash above to the local docker/pkg/SHA256SUMS
+# when staging it. The clean-clone manifest intentionally contains no private pack.
+# Image: ss-smoke-builder:3.0.3-dev.20260728.
+#
+# Same task/model/knobs as the 2026-07-27 hgm smoke (configs/nl2repo-hgm-smoke.yaml)
+# so the score is comparable: unittest-parametrize scored 21/26 there on the
+# committed 3.0.3 pack, 16/26 on 3.0.2 and 3.0.3-dev.sedfix1. Still n=1 each.
+#
+# with_learn stays ON. Under the current harness, learning is deferred until the
+# isolated golden score and leak attestation have produced a verified objective;
+# the learn-only invocation stages that harness-owned evidence for the episode.
+# This is not a byte-for-byte replay of the original 2026-07-28 smoke, whose
+# learning path predated the post-score golden-objective gate.
+experiment:
+  name: nl2repo-designv2-smoke-2026-07-28
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.3-dev.20260728"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 6000
+  with_learn: true
+  sequential_lineage: true
+
+docker:
+  egress: open
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: [unittest-parametrize]
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

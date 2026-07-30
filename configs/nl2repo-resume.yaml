@@ -1,0 +1,27 @@
+# Campaign 2026-07-20: SynergySpec overlay on all 5 NL2Repo tasks, 1 rollout.
+# NOTE: n=1 per cell and no direct-mode control in this campaign — results are
+# a functional shakedown of the pipeline, not evidence for comparative claims
+# (see docs/PROTOCOL.md; a claim needs N>=5 and the paired direct control).
+experiment:
+  name: nl2repo-ss-gpt54mini-2026-07-20
+  seed: 0
+  rollouts: 1
+  modes: [synspec]
+
+agent:
+  ss_version: "3.0.2"
+  model: "openai/gpt-5.4-mini"
+  auth_file: "~/.local/share/opencode/auth.json"
+  max_attempts: 4
+  attempt_timeout_s: 1200
+  max_total_s: 4500
+
+docker:
+  egress: open   # egress-blocked network not yet implemented; recorded per protocol
+
+paths:
+  run_root: "./runs"
+
+benchmark:
+  tasks: [jsonlines, math-verify, unittest-parametrize]
+  image_template: "ghcr.io/multimodal-art-projection/nl2repobench/{task}:1.0"

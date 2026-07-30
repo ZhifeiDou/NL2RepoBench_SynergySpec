@@ -20,30 +20,43 @@ Design notes
 * stdlib only. Runs on the Windows host (py -3.12) and inside WSL Ubuntu
   (python3). Mirrors the os.name / path conventions already used in
   score.py and leak_gate.py.
-* Every input read is best-effort: a missing or unparseable file never crashes
-  the run. Presence is recorded via "*Present" flags so downstream consumers
-  can tell signal from absence.
+* Missing or unparseable inputs do not crash assembly. Their status is recorded,
+  but an objective is verified only when every required canonical input is a
+  stable, attested regular file and all physical-cell checks agree.
+* ``--out-dir`` may only name the canonical ``<run-root>/finalize`` directory;
+  arbitrary output directories are rejected before anything is written.
 
 CLI contract (ss_build.sh / smoke.py call it exactly like this):
   python -m sseval.episode --run-root <dir> [--out-dir <dir>] \
       [--version <v>] [--task <t>] [--rollout <k>] [--json]
 
-Inputs read (all best-effort, under <run-root> / <out-dir>):
+Inputs read (only from the canonical layout under <run-root>):
   <run-root>/_ocdata/ss_build_logs/ss_build_result.json
-  <out-dir>/score_result.json
-  <out-dir>/leak_result.json
-  <out-dir>/trajectory/skeleton.json
+  <run-root>/finalize/score_result.json
+  <run-root>/finalize/leak_result.json
+  <run-root>/finalize/trajectory/skeleton.json
+  <run-root>/workspace
+  <run-root>/_host_attestation/opencode.stdout.log
 
-Outputs written (under <out-dir>, default <run-root>/finalize):
-  <out-dir>/objective.json
-  <out-dir>/diagnosis.json
+Outputs written (under canonical <run-root>/finalize):
+  <run-root>/finalize/objective.json
+  <run-root>/finalize/diagnosis.json
 """
 
 import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
+
+from .attestation import (
+    AttestationError,
+    regular_file_sha256,
+    regular_tree_sha256,
+)
+from .index import normalize_physical_path
 
 
 # --------------------------------------------------------------------------- #
@@ -77,7 +90,7 @@ def load_json_obj(path):
     try:
         with open(path, "r", encoding="utf-8") as fh:
             raw = fh.read()
-    except (OSError, PermissionError) as exc:
+    except (OSError, UnicodeError) as exc:
         log(f"WARNING could not read {path}: {exc}")
         return None, "unreadable"
     try:
@@ -99,10 +112,58 @@ def get(d, key, default=None):
 
 
 def write_json(path, obj):
-    """Write a JSON object with a trailing newline (utf-8). Best-effort dir create."""
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+    """Atomically write a JSON object with a trailing newline."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        tmp = ""
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _same_physical_path(actual, expected):
+    return normalize_physical_path(actual) == normalize_physical_path(expected)
+
+
+def _is_link_or_junction(path):
+    target = Path(path)
+    return target.is_symlink() or bool(
+        getattr(target, "is_junction", lambda: False)()
+    )
+
+
+def _safe_directory(path):
+    target = Path(path)
+    return (
+        target.is_dir()
+        and not _is_link_or_junction(target)
+    )
+
+
+def _attested_file_digest(path):
+    try:
+        return regular_file_sha256(path)
+    except AttestationError:
+        return None
+
+
+def _stable_json_input(path):
+    """Read one JSON object and bind it to stable, regular-file bytes."""
+    before = _attested_file_digest(path)
+    value, status = load_json_obj(path)
+    after = _attested_file_digest(path)
+    digest = before if before is not None and before == after else None
+    return value, status, digest
 
 
 # --------------------------------------------------------------------------- #
@@ -110,17 +171,16 @@ def write_json(path, obj):
 # --------------------------------------------------------------------------- #
 def compute_pass_rate(passed, total):
     """passRate in [0,1], or None when total is unknown / zero."""
-    if not isinstance(passed, int) or not isinstance(total, int):
+    if (
+        isinstance(passed, bool)
+        or isinstance(total, bool)
+        or not isinstance(passed, int)
+        or not isinstance(total, int)
+    ):
         return None
-    if total <= 0:
+    if total <= 0 or passed < 0 or passed > total:
         return None
-    rate = passed / total
-    # clamp to [0,1] defensively (collected can exceed reported count)
-    if rate < 0:
-        return 0.0
-    if rate > 1:
-        return 1.0
-    return rate
+    return passed / total
 
 
 def compute_health_penalty(build_result, leak_verdict, transcript_status):
@@ -160,29 +220,158 @@ def compute_health_penalty(build_result, leak_verdict, transcript_status):
 # --------------------------------------------------------------------------- #
 # Episode assembly.
 # --------------------------------------------------------------------------- #
-def assemble(run_root, out_dir, version, task, rollout):
+def assemble(run_root, out_dir, version, task, rollout, mode=None):
     """
     Read the finalize artifacts and produce (objective, diagnosis, summary).
 
     All reads are best-effort. `summary` is the compact dict echoed for --json.
     """
-    build_path = os.path.join(
-        run_root, "_ocdata", "ss_build_logs", "ss_build_result.json"
+    run_root = os.path.abspath(run_root)
+    out_dir = os.path.abspath(out_dir)
+    canonical_finalize = os.path.join(run_root, "finalize")
+    workspace_path = os.path.join(run_root, "workspace")
+    ocdata_path = os.path.join(run_root, "_ocdata")
+    host_attestation_dir = os.path.join(run_root, "_host_attestation")
+    host_transcript_path = os.path.join(
+        host_attestation_dir, "opencode.stdout.log"
     )
-    score_path = os.path.join(out_dir, "score_result.json")
-    leak_path = os.path.join(out_dir, "leak_result.json")
-    skeleton_path = os.path.join(out_dir, "trajectory", "skeleton.json")
+    build_logs_path = os.path.join(ocdata_path, "ss_build_logs")
+    build_path = os.path.join(
+        build_logs_path, "ss_build_result.json"
+    )
+    score_path = os.path.join(canonical_finalize, "score_result.json")
+    leak_path = os.path.join(canonical_finalize, "leak_result.json")
+    skeleton_path = os.path.join(
+        canonical_finalize, "trajectory", "skeleton.json"
+    )
 
-    build_result, build_status = load_json_obj(build_path)
-    score_result, score_status = load_json_obj(score_path)
-    leak_result, leak_status = load_json_obj(leak_path)
-    skeleton, skeleton_status = load_json_obj(skeleton_path)
+    build_result, build_status, build_result_sha256 = _stable_json_input(
+        build_path
+    )
+    score_result, score_status, score_result_sha256 = _stable_json_input(
+        score_path
+    )
+    leak_result, leak_status, leak_result_sha256 = _stable_json_input(
+        leak_path
+    )
+    _skeleton, skeleton_status = load_json_obj(skeleton_path)
 
     # ---- derive identity (fall back to build_result, then None) ----
     if task is None:
         task = get(build_result, "task")
     if version is None:
         version = get(build_result, "ss_version")
+    if mode is None:
+        mode = get(build_result, "mode")
+
+    # ---- physical-cell binding ----
+    # Treat every path in an agent-adjacent artifact as a claim, never as an
+    # instruction about what to read. Inputs are read only from the canonical
+    # run-root layout above, and current workspace/transcript bytes are hashed
+    # independently here before any reward can be marked verified.
+    physical_cell_issues = []
+    if not _same_physical_path(out_dir, canonical_finalize):
+        physical_cell_issues.append(
+            "out-dir is not the canonical run-root/finalize directory"
+        )
+    for label, path in (
+        ("run root", run_root),
+        ("finalize directory", canonical_finalize),
+        ("workspace", workspace_path),
+        ("ocdata", ocdata_path),
+        ("build log directory", build_logs_path),
+        ("host attestation directory", host_attestation_dir),
+    ):
+        if not _safe_directory(path):
+            physical_cell_issues.append(
+                f"{label} is missing, linked, or not a directory"
+            )
+
+    path_claims = (
+        ("build workspace", get(build_result, "workspace"), workspace_path),
+        ("build ocdata", get(build_result, "ocdata"), ocdata_path),
+        (
+            "build host transcript",
+            get(build_result, "host_transcript"),
+            host_transcript_path,
+        ),
+        ("score workspace", get(score_result, "workspace"), workspace_path),
+        ("leak workspace", get(leak_result, "workspace"), workspace_path),
+        ("leak run root", get(leak_result, "run_root"), run_root),
+        (
+            "leak host transcript",
+            get(leak_result, "host_transcript"),
+            host_transcript_path,
+        ),
+    )
+    for label, actual, expected in path_claims:
+        if not _same_physical_path(actual, expected):
+            physical_cell_issues.append(
+                f"{label} {actual!r} does not match {expected!r}"
+            )
+
+    for label, result in (
+        ("build", build_result),
+        ("score", score_result),
+        ("leak", leak_result),
+    ):
+        if get(result, "task") != task:
+            physical_cell_issues.append(
+                f"{label} task {get(result, 'task')!r} does not match "
+                f"{task!r}"
+            )
+
+    try:
+        workspace_sha256 = regular_tree_sha256(workspace_path)
+    except AttestationError as exc:
+        workspace_sha256 = None
+        physical_cell_issues.append(
+            f"current workspace cannot be attested: {exc}"
+        )
+    try:
+        host_transcript_sha256 = regular_file_sha256(host_transcript_path)
+    except AttestationError as exc:
+        host_transcript_sha256 = None
+        physical_cell_issues.append(
+            f"current host transcript cannot be attested: {exc}"
+        )
+
+    for label, digest in (
+        ("build result", build_result_sha256),
+        ("score result", score_result_sha256),
+        ("leak result", leak_result_sha256),
+    ):
+        if digest is None:
+            physical_cell_issues.append(
+                f"{label} is missing, linked, unreadable, or unstable"
+            )
+    for label, declared, actual in (
+        (
+            "score workspace",
+            get(score_result, "workspace_sha256"),
+            workspace_sha256,
+        ),
+        (
+            "leak workspace",
+            get(leak_result, "workspace_sha256"),
+            workspace_sha256,
+        ),
+        (
+            "leak host transcript",
+            get(leak_result, "host_transcript_sha256"),
+            host_transcript_sha256,
+        ),
+    ):
+        if (
+            not isinstance(declared, str)
+            or actual is None
+            or declared.lower() != actual.lower()
+        ):
+            physical_cell_issues.append(
+                f"{label} digest does not match current cell bytes"
+            )
+
+    physical_cell_attested = not physical_cell_issues
 
     # ---- score signal ----
     passed = get(score_result, "passed")
@@ -191,10 +380,11 @@ def assemble(run_root, out_dir, version, task, rollout):
     reported_count = get(score_result, "reported_count")
     total_collected = get(score_result, "total_collected")
     score_verdict = get(score_result, "verdict")
+    score_exit_code = get(score_result, "exit_code")
 
-    # total prefers the reported count (the objective's denominator); fall back
-    # to collected total when the reported count is absent.
-    total = reported_count if isinstance(reported_count, int) else total_collected
+    # The measured score is passed / total_collected. reported_count is an
+    # independent integrity assertion, never a substitute denominator.
+    total = total_collected
     pass_rate = compute_pass_rate(passed, total)
 
     # ---- leak signal ----
@@ -206,42 +396,118 @@ def assemble(run_root, out_dir, version, task, rollout):
         transcript_status = "transcript-unverified"
 
     # ---- verified: the harness saw a real, untampered, parseable test run ----
-    # We consider the objective "verified" only when:
-    #   * the score artifact was present and parsed,
-    #   * a positive number of tests was collected, and
-    #   * the leak gate did not flag a leak (a leak invalidates the signal).
+    # Verification is an allowlist: all counts agree, the external denominator
+    # agrees, the leak gate explicitly attested clean, and the transcript was
+    # actually scanned. Unknown/unreadable evidence can never become reward.
+    counts_are_ints = all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        for value in (passed, failed, errors, total_collected, reported_count)
+    )
+    counts_consistent = bool(
+        counts_are_ints
+        and passed + failed + errors == total_collected
+        and total_collected == reported_count
+        and total_collected > 0
+    )
+    expected_score_verdict = (
+        "pass"
+        if counts_consistent and passed > 0 and failed == 0 and errors == 0
+        else "fail"
+    )
+    score_exit_ok = bool(
+        isinstance(score_exit_code, int)
+        and not isinstance(score_exit_code, bool)
+        and score_exit_code >= 0
+        and (
+            (expected_score_verdict == "pass" and score_exit_code == 0)
+            or (expected_score_verdict == "fail" and score_exit_code != 0)
+        )
+    )
+    score_identity_ok = bool(
+        isinstance(score_result, dict)
+        and score_result.get("task") == task
+    )
+    expected_build_identity = {
+        "task": task,
+        "ss_version": version,
+        "mode": mode,
+    }
+    build_identity_ok = bool(
+        build_status == "present"
+        and isinstance(build_result, dict)
+        and all(
+            build_result.get(key) == expected
+            for key, expected in expected_build_identity.items()
+        )
+        and (
+            rollout is None
+            or str(build_result.get("rollout_index")) == str(rollout)
+        )
+    )
+    build_attested = bool(
+        build_identity_ok
+        and get(build_result, "built") == "complete"
+        and get(build_result, "success") is True
+    )
     verified = bool(
         score_status == "present"
-        and isinstance(total_collected, int)
-        and total_collected > 0
-        and leak_verdict != "leaked"
+        and counts_consistent
+        and score_verdict == expected_score_verdict
+        and score_exit_ok
+        and score_identity_ok
+        and build_attested
+        and leak_status == "present"
+        and leak_verdict == "clean"
+        and transcript_status == "scanned"
+        and physical_cell_attested
     )
 
     health_penalty = compute_health_penalty(
         build_result, leak_verdict, transcript_status
     )
 
-    trajectory_ref = os.path.join(out_dir, "trajectory", "skeleton.json")
+    trajectory_ref = "trajectory/skeleton.json"
 
     # ---- objective.json — the reward signal ----
     objective = {
-        "schemaVersion": 1,
+        "schemaVersion": 3,
         "version": version,
         "task": task,
+        "mode": mode,
         "rollout": rollout,
+        "runRoot": run_root,
+        "finalizeDir": canonical_finalize,
+        "workspace": workspace_path,
+        "hostTranscript": host_transcript_path,
+        "buildResultSha256": build_result_sha256,
+        "scoreResultSha256": score_result_sha256,
+        "leakResultSha256": leak_result_sha256,
+        "workspaceSha256": workspace_sha256,
+        "hostTranscriptSha256": host_transcript_sha256,
+        "physicalCellAttested": physical_cell_attested,
+        "physicalCellIssues": physical_cell_issues,
         "trajectoryRef": trajectory_ref,
         "passed": passed,
         "failed": failed,
         "errors": errors,
         "total": total,
         "totalCollected": total_collected,
+        "reportedCount": reported_count,
+        "denominatorOk": bool(counts_are_ints and total_collected == reported_count),
         "passRate": pass_rate,
         "scoreVerdict": score_verdict,
+        "scoreExitCode": score_exit_code,
+        "scoreIdentityOk": score_identity_ok,
+        "buildAttested": build_attested,
         "verified": verified,
         "leakVerdict": leak_verdict,
         "transcriptStatus": transcript_status,
         "healthPenalty": health_penalty,
-        "testRunObserved": isinstance(total_collected, int) and total_collected > 0,
+        "testRunObserved": bool(
+            isinstance(total_collected, int)
+            and not isinstance(total_collected, bool)
+            and total_collected > 0
+        ),
         "measuredAt": now_iso(),
         "inputs": {
             "buildResult": build_status,
@@ -273,6 +539,8 @@ def assemble(run_root, out_dir, version, task, rollout):
         notable_issues.append(f"leak result {leak_status}")
     if transcript_status not in ("scanned",):
         notable_issues.append(f"transcript {transcript_status}")
+    if not physical_cell_attested:
+        notable_issues.extend(physical_cell_issues)
     if (
         isinstance(total_collected, int)
         and isinstance(reported_count, int)
@@ -301,10 +569,22 @@ def assemble(run_root, out_dir, version, task, rollout):
         failure_reason = None
 
     diagnosis = {
-        "schemaVersion": 1,
+        "schemaVersion": 3,
         "version": version,
         "task": task,
+        "mode": mode,
         "rollout": rollout,
+        "runRoot": run_root,
+        "finalizeDir": canonical_finalize,
+        "workspace": workspace_path,
+        "hostTranscript": host_transcript_path,
+        "buildResultSha256": build_result_sha256,
+        "scoreResultSha256": score_result_sha256,
+        "leakResultSha256": leak_result_sha256,
+        "workspaceSha256": workspace_sha256,
+        "hostTranscriptSha256": host_transcript_sha256,
+        "physicalCellAttested": physical_cell_attested,
+        "physicalCellIssues": physical_cell_issues,
         "trajectoryRef": trajectory_ref,
         "build": {
             "status": built,
@@ -346,11 +626,13 @@ def assemble(run_root, out_dir, version, task, rollout):
     summary = {
         "version": version,
         "task": task,
+        "mode": mode,
         "rollout": rollout,
         "passed": passed,
         "total": total,
         "passRate": pass_rate,
         "verified": verified,
+        "physicalCellAttested": physical_cell_attested,
         "leakVerdict": leak_verdict,
         "transcriptStatus": transcript_status,
         "healthPenalty": health_penalty,
@@ -379,10 +661,11 @@ def parse_args(argv=None):
     p.add_argument(
         "--out-dir",
         help="Output dir for objective.json/diagnosis.json. "
-        "Default: <run-root>/finalize.",
+        "Must be <run-root>/finalize (the default).",
     )
     p.add_argument("--version", help="SS version (informational; falls back to build result).")
     p.add_argument("--task", help="Task name (informational; falls back to build result).")
+    p.add_argument("--mode", help="Mode (informational; falls back to build result).")
     p.add_argument("--rollout", help="Rollout index/label (informational).")
     p.add_argument(
         "--json",
@@ -406,12 +689,28 @@ def main(argv=None):
         if args.out_dir
         else os.path.join(run_root, "finalize")
     )
+    canonical_finalize = os.path.join(run_root, "finalize")
+    if (
+        not _safe_directory(run_root)
+        or not _safe_directory(canonical_finalize)
+    ):
+        log(
+            "ERROR run-root and its canonical finalize directory must be "
+            "real, non-linked directories"
+        )
+        return 1
+    if not _same_physical_path(out_dir, canonical_finalize):
+        log(
+            "ERROR --out-dir must be the canonical finalize directory for "
+            f"--run-root ({canonical_finalize})"
+        )
+        return 1
 
     log(f"run-root={run_root}")
     log(f"out-dir={out_dir}")
 
     objective, diagnosis, summary = assemble(
-        run_root, out_dir, args.version, args.task, args.rollout
+        run_root, out_dir, args.version, args.task, args.rollout, args.mode
     )
 
     objective_path = os.path.join(out_dir, "objective.json")
@@ -430,6 +729,7 @@ def main(argv=None):
     log("=" * 60)
     log(f"version         : {summary['version']}")
     log(f"task            : {summary['task']}")
+    log(f"mode            : {summary['mode']}")
     log(f"rollout         : {summary['rollout']}")
     log(f"passed/total    : {summary['passed']}/{summary['total']}")
     log(f"passRate        : {summary['passRate']}")

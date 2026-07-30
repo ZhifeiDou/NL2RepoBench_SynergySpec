@@ -18,17 +18,34 @@ coverage.xml
 .vscode/
 *.swp
 
-# Run-time state (never commit live run trees; shipped results go under results/ explicitly)
-runs/
-_ocdata/
-*.log
-session-*.md
-opencode.db*
+# Run-time state at the repository root. Keep these patterns anchored: curated
+# artifacts promoted under results/ (including logs and _ocdata provenance)
+# must remain committable and reviewable. The layout guide is the one tracked
+# file inside the otherwise-local runs tree.
+/runs/*
+!/runs/README.md
+/_ocdata/
+/logs/
+/probe_ss/
+/.codex/
+/*.log
+/session-*.md
+/opencode.db*
 
 # Secrets
 .env
+*.env
 auth.json
+credentials.json
+credentials.*.json
+service-account*.json
 *.key
+*.pem
+*.p12
+*.pfx
+.npmrc
+.netrc
+_opencode_secrets/
 
 # Node (agent toolchain is containerized; nothing node-side belongs here)
 node_modules/
@@ -38,5 +55,11 @@ node_modules/
 # convert to git submodules before release)
 vendor/
 
-# The pre-sseval lab archive lives here, untracked
-archive/
+# The pre-sseval lab archive lives here, untracked except for its layout guide.
+/archive/*
+!/archive/README.md
+
+# Unpublished npm packs are local inputs. The directory, README, placeholder,
+# and checksum manifest are tracked so a clean clone still has a valid Docker
+# build context.
+/docker/pkg/*.tgz

@@ -1,0 +1,187 @@
+# CI for the sseval harness.
+#
+# Deliberately hermetic: no Docker, no credentials, no GHCR pull, no secrets, so
+# a fork can run this unchanged. That excludes the build and score stages by
+# construction (they need a model API key and the task's grading image), which
+# leaves two things CI can actually assert:
+#
+#   1. the unit tests, and
+#   2. that every committed experiment config still drives `sseval run`
+#      end-to-end under --dry-run.
+#
+# (2) is what makes run.py's own claim -- "--dry-run prints the exact commands
+# without executing (used by CI to detect doc/entry-point drift)" -- true. It is
+# a real drift detector: it exercises the console script, the config schema
+# check, the stage command construction and every path in run_cell that runs
+# before a subprocess is spawned.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.11.18
+          uv sync --frozen --extra dev
+
+      - name: Unit tests
+        run: uv run --frozen --extra dev pytest tests -q
+
+      - name: Static quality checks
+        run: |
+          uv pip check
+          uv run --frozen --extra dev python -m compileall -q src benchmarks scripts
+          uv run --frozen --extra dev ruff check src benchmarks scripts tests
+          uv run --frozen --extra dev mypy src
+          git diff --check
+
+      - name: Installed wheel smoke test
+        run: |
+          wheel_dir="${RUNNER_TEMP}/wheel"
+          wheel_venv="${RUNNER_TEMP}/wheel-venv"
+          uv build --wheel --out-dir "$wheel_dir"
+          wheel="$(find "$wheel_dir" -maxdepth 1 -name '*.whl' -type f -print -quit)"
+          test -n "$wheel"
+          uv venv --python 3.12 "$wheel_venv"
+          uv pip install --python "$wheel_venv/bin/python" --strict "$wheel"
+          "$wheel_venv/bin/sseval" run \
+            --config "$GITHUB_WORKSPACE/configs/nl2repo-ss-gpt54mini.yaml" \
+            --opencode-config-dir "$GITHUB_WORKSPACE/configs/opencode" \
+            --dry-run
+
+      - name: Verify committed reports regenerate exactly
+        run: |
+          count=0
+          while IFS= read -r report; do
+            count=$((count + 1))
+            generated="${RUNNER_TEMP}/report-${count}.md"
+            uv run --frozen --extra dev sseval report \
+              --results "$(dirname "$report")" --seed 0 --out "$generated"
+            diff -u "$report" "$generated"
+          done < <(find results -name REPORT.md -type f | sort)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no committed REPORT.md files found"
+            exit 1
+          fi
+
+      - name: Verify committed result indexes regenerate exactly
+        run: |
+          count=0
+          while IFS= read -r index; do
+            count=$((count + 1))
+            generated="${RUNNER_TEMP}/results-index-${count}.csv"
+            uv run --frozen --extra dev python - "$index" "$generated" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from sseval.index import rebuild_results_index
+
+          committed = Path(sys.argv[1])
+          rebuild_results_index(str(committed.parent), sys.argv[2])
+          PY
+            diff -u "$index" "$generated"
+          done < <(find results -name results_index.csv -type f | sort)
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no committed results_index.csv files found"
+            exit 1
+          fi
+
+      - name: Validate builder package context
+        run: |
+          test -d docker/pkg
+          test -f docker/pkg/.gitkeep
+          test -f docker/pkg/README.md
+          test -f docker/pkg/SHA256SUMS
+          awk '
+            NF && $1 !~ /^#/ {
+              name=$2
+              sub(/^\*/, "", name)
+              if (length($1) != 64 || $1 !~ /^[0-9a-f]+$/ ||
+                  name !~ /^synergyspec-selfevolving-[A-Za-z0-9.+_-]+[.]tgz$/) {
+                print "invalid SHA256SUMS entry: " $0 > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' docker/pkg/SHA256SUMS
+          while read -r digest marked_name _; do
+            case "$digest" in ""|\#*) continue ;; esac
+            name="${marked_name#\*}"
+            if [ ! -f "docker/pkg/$name" ]; then
+              echo "::error file=docker/pkg/SHA256SUMS::entry names absent file $name"
+              exit 1
+            fi
+          done < docker/pkg/SHA256SUMS
+          for pack in docker/pkg/*.tgz; do
+            [ -e "$pack" ] || continue
+            name="$(basename "$pack")"
+            expected="$(awk -v f="$name" '{p=$2; sub(/^\*/, "", p); if (p==f) print $1}' docker/pkg/SHA256SUMS)"
+            [ -n "$expected" ] || {
+              echo "::error file=$pack::local package has no SHA256SUMS entry"
+              exit 1
+            }
+            actual="$(sha256sum "$pack" | cut -d' ' -f1)"
+            [ "$actual" = "$expected" ] || {
+              echo "::error file=$pack::local package checksum mismatch"
+              exit 1
+            }
+          done
+
+      - name: Dry-run every committed experiment config
+        run: |
+          snapshot_tree() {
+            find . -path ./.git -prune -o -type f -print0 |
+              sort -z |
+              xargs -0 sha256sum
+          }
+          before="${RUNNER_TEMP}/tree-before.sha256"
+          after="${RUNNER_TEMP}/tree-after.sha256"
+          snapshot_tree > "$before"
+          fail=0
+          for cfg in configs/*.yaml; do
+            case "$cfg" in
+              # default.yaml is the documented TEMPLATE: experiment.name,
+              # agent.ss_version and agent.model are null ON PURPOSE, so `run`
+              # must REJECT it (exit 2). Pinning that here keeps the
+              # required-field check honest instead of skipping the file.
+              configs/default.yaml) expect=2 ;;
+              *) expect=0 ;;
+            esac
+            echo "== $cfg (expect exit $expect)"
+            rc=0
+            uv run --frozen --extra dev sseval run --config "$cfg" \
+              --opencode-config-dir configs/opencode \
+              --dry-run || rc=$?
+            if [ "$rc" -ne "$expect" ]; then
+              echo "::error file=$cfg::sseval run --dry-run exited $rc, expected $expect"
+              fail=1
+            fi
+          done
+          # --dry-run PRINTS commands; it must not execute them. A dry run that
+          # seeds a workspace or writes finalize/ would silently invalidate the
+          # "no side effects" contract the drift check relies on.
+          # Hash every file, including ignored run roots: git status alone
+          # cannot see writes under runs/, _ocdata/, or other ignored paths.
+          snapshot_tree > "$after"
+          if ! diff -u "$before" "$after"; then
+            echo "::error::--dry-run modified the working tree"
+            fail=1
+          fi
+          exit $fail
