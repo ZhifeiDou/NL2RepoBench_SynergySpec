@@ -6,7 +6,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol
 
 
 class AttestationError(ValueError):
@@ -15,6 +15,14 @@ class AttestationError(ValueError):
 
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
 _CHUNK_SIZE = 1024 * 1024
+
+
+class _CopyableDigest(Protocol):
+    def update(self, data: bytes, /) -> object: ...
+
+    def copy(self) -> "_CopyableDigest": ...
+
+    def digest(self) -> bytes: ...
 
 
 def _absolute_path(path: str | Path) -> Path:
@@ -141,7 +149,7 @@ def _open_flags() -> int:
 
 def _consume_regular_file(
     path: Path,
-    consume: Callable[[bytes], None],
+    digest: _CopyableDigest,
     *,
     consume_size: Callable[[int], None] | None = None,
 ) -> os.stat_result:
@@ -165,11 +173,13 @@ def _consume_regular_file(
 
         if consume_size is not None:
             consume_size(opened.st_size)
+        verification_digest = digest.copy()
         while True:
             chunk = os.read(descriptor, _CHUNK_SIZE)
             if not chunk:
                 break
-            consume(chunk)
+            digest.update(chunk)
+        first_pass_digest = digest.digest()
 
         after_descriptor = os.fstat(descriptor)
         after_path = _regular_lstat(path)
@@ -177,6 +187,26 @@ def _consume_regular_file(
         if not (
             _same_descriptor_snapshot(opened, after_descriptor)
             and _same_snapshot(opened, after_path)
+        ):
+            raise AttestationError(f"attested file changed while it was read: {path}")
+
+        # Some filesystems can return an unchanged stat snapshot after a rapid
+        # same-size rewrite. Re-read through the already checked descriptor so
+        # content stability does not depend solely on timestamp visibility.
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        while True:
+            chunk = os.read(descriptor, _CHUNK_SIZE)
+            if not chunk:
+                break
+            verification_digest.update(chunk)
+
+        verified_descriptor = os.fstat(descriptor)
+        verified_path = _regular_lstat(path)
+        _assert_parent_components(path, parents)
+        if not (
+            verification_digest.digest() == first_pass_digest
+            and _same_descriptor_snapshot(opened, verified_descriptor)
+            and _same_snapshot(opened, verified_path)
         ):
             raise AttestationError(f"attested file changed while it was read: {path}")
         return opened
@@ -195,7 +225,7 @@ def regular_file_sha256(path: str | Path) -> str:
     """Hash one stable regular file with no linked or reparse-backed component."""
     target = _absolute_path(path)
     digest = hashlib.sha256()
-    _consume_regular_file(target, digest.update)
+    _consume_regular_file(target, digest)
     return digest.hexdigest()
 
 
@@ -283,7 +313,7 @@ def regular_tree_sha256(root: str | Path) -> str:
                 digest.update(relative)
                 _consume_regular_file(
                     path,
-                    digest.update,
+                    digest,
                     consume_size=lambda size: digest.update(
                         size.to_bytes(8, "big")
                     ),

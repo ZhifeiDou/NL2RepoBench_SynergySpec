@@ -196,6 +196,14 @@ def test_regular_tree_rejects_member_mutation_during_read(
         return chunk
 
     monkeypatch.setattr(attestation.os, "read", swapping_read)
+    # Model filesystems that do not expose a metadata change for a rapid
+    # same-size rewrite (observed under WSL).
+    monkeypatch.setattr(attestation, "_same_snapshot", lambda _first, _second: True)
+    monkeypatch.setattr(
+        attestation,
+        "_same_descriptor_snapshot",
+        lambda _first, _second: True,
+    )
 
     with pytest.raises(attestation.AttestationError, match="changed while it was read"):
         attestation.regular_tree_sha256(tree)

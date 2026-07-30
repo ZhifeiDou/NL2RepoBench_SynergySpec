@@ -76,6 +76,7 @@ import datetime
 import glob
 import hashlib
 import json
+import ntpath
 import os
 import posixpath
 import re
@@ -152,6 +153,14 @@ def load_json(path):
 # the absolute path is kept ALONGSIDE it as a local convenience, never as the
 # only pointer.
 # --------------------------------------------------------------------------- #
+def _is_windows_absolute(path):
+    """Whether *path* has a Windows drive/share and is rooted within it."""
+    if not isinstance(path, str):
+        return False
+    drive, tail = ntpath.splitdrive(path)
+    return bool(drive) and tail.startswith(("\\", "/"))
+
+
 def relative_to(path, base):
     """`path` relative to `base` with POSIX separators, or None.
 
@@ -159,15 +168,38 @@ def relative_to(path, base):
     Windows drive letters) or when the result climbs out of `base` — such a
     pointer is no more portable than the absolute one, and saying nothing is
     better than saying something false.
+
+    Windows absolute paths are interpreted with Windows rules on every host.
+    Otherwise a Linux indexer would treat ``D:\\base`` as a relative POSIX
+    filename and manufacture a host-dependent pointer.
     """
     if not path or not base:
         return None
+    path = os.fspath(path)
+    base = os.fspath(base)
+    windows_path = _is_windows_absolute(path)
+    windows_base = _is_windows_absolute(base)
+    if windows_path or windows_base:
+        # Mixing a Windows absolute path with a POSIX/native path has no
+        # meaningful shared root. In particular, do not let the host cwd make
+        # the non-native spelling appear relative.
+        if not windows_path or not windows_base:
+            return None
+        path_module = ntpath
+    else:
+        path_module = os.path
     try:
-        rel = os.path.relpath(os.path.abspath(path), os.path.abspath(base))
+        rel = path_module.relpath(
+            path_module.abspath(path),
+            path_module.abspath(base),
+        )
     except ValueError:  # e.g. D:\... relative to C:\... on Windows
         return None
-    rel = rel.replace(os.sep, "/")
-    if os.path.isabs(rel) or rel == ".." or rel.startswith("../"):
+    if path_module is ntpath:
+        rel = rel.replace("\\", "/")
+    else:
+        rel = rel.replace(os.sep, "/")
+    if path_module.isabs(rel) or rel == ".." or rel.startswith("../"):
         return None
     return rel
 

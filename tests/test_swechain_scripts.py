@@ -24,22 +24,23 @@ def _text(name):
 
 
 @functools.lru_cache(maxsize=1)
-def _working_posix_shell():
+def _working_bash():
     """
-    Path to a POSIX shell that both EXISTS and RUNS, or None.
+    Path to Bash that both EXISTS and RUNS, or None.
 
     `shutil.which` is not enough on Windows: `bash.EXE` is usually the WSL stub,
     which sits on PATH and then fails to launch whenever the VM is down. Probing
     availability alone turned an infrastructure outage into five red assertions
     about a sed expression that was never wrong — the opposite of what a test is
-    for. Skip when the tool is missing or broken; fail only when the thing under
-    test actually drifted.
+    for. The launchers require Bash (`set -o pipefail`), so accepting `/bin/sh`
+    also selects Dash on Ubuntu and tests the wrong interpreter. Skip when Bash
+    is missing or broken; fail only when the thing under test actually drifted.
     """
-    candidates = [shutil.which("sh"), shutil.which("bash")]
+    candidates = [shutil.which("bash")]
     if sys.platform == "win32":
         candidates = [
-            r"C:\Program Files\Git\usr\bin\sh.exe",
-            r"C:\Program Files\Git\bin\sh.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
             *candidates,
         ]
     for path in candidates:
@@ -51,6 +52,7 @@ def _working_posix_shell():
         try:
             probe = subprocess.run(
                 [path, "-c",
+                 'test -n "${BASH_VERSION:-}" && set -o pipefail && '
                  "printf test | sed s/test/ok/ | grep -q ok && "
                  "dirname /a/b >/dev/null"],
                 capture_output=True,
@@ -113,13 +115,13 @@ SAFE_MODEL_RX = re.compile(r'^safe_model=.*$', re.MULTILINE)
 def test_safe_model_sed_matches_chain_py(model):
     """The launchers recompute chain.py's output-dir name in sh. A drift here
     silently points the arm guard and the eval script at the wrong directory."""
-    sh, env = _working_posix_shell()
-    if sh is None:
-        pytest.skip("no working POSIX shell on this host")
+    bash, env = _working_bash()
+    if bash is None:
+        pytest.skip("no working Bash on this host")
     line = SAFE_MODEL_RX.search(_text("swechain_launch.sh"))
     assert line, "swechain_launch.sh no longer computes safe_model"
     prog = 'model="$1"; ' + line.group(0) + '; printf %s "$safe_model"'
-    got = subprocess.run([sh, "-c", prog, "_", model],
+    got = subprocess.run([bash, "-c", prog, "_", model],
                          capture_output=True, text=True, check=True,
                          env=env).stdout
     expected = re.sub(r"[^A-Za-z0-9_.-]+", "-", model).strip(".-")
@@ -148,9 +150,9 @@ def test_eval_script_refuses_to_score_without_a_clean_leak_verdict(tmp_path):
     script, so it would have stayed green if the `|| die` were deleted — which
     is the entire behaviour it is named for.
     """
-    sh, env = _working_posix_shell()
-    if sh is None:
-        pytest.skip("no working POSIX shell on this host")
+    bash, env = _working_bash()
+    if bash is None:
+        pytest.skip("no working Bash on this host")
 
     # A fake repo whose layout is just enough for the script to reach the gate.
     repo = tmp_path / "repo"
@@ -177,7 +179,8 @@ def test_eval_script_refuses_to_score_without_a_clean_leak_verdict(tmp_path):
     script = repo / "scripts" / "swechain_eval.sh"
     script.write_text(_text("swechain_eval.sh"), encoding="utf-8", newline="\n")
 
-    proc = subprocess.run([sh, str(script), "poetry_1.5.0_to_1.8.5", "synspec"],
+    proc = subprocess.run([bash, "scripts/swechain_eval.sh",
+                           "poetry_1.5.0_to_1.8.5", "synspec"],
                           capture_output=True, text=True, timeout=120,
                           cwd=str(repo), env=env)
 

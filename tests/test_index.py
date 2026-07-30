@@ -591,7 +591,9 @@ def test_relative_to_refuses_to_invent_a_portable_path():
     portable than the absolute path. Saying nothing beats saying something
     false."""
     assert index.relative_to("", "D:\\base") is None
+    assert index.relative_to("E:\\base\\f.json", "D:\\base") is None
     assert index.relative_to("D:\\base\\..\\outside\\f.json", "D:\\base") is None
+    assert index.relative_to("/base/a/f.json", "D:\\base") is None
     assert index.relative_to("D:\\base\\a\\f.json", "D:\\base") == "a/f.json"
 
 
